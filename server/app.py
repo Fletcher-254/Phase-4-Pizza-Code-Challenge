@@ -1,58 +1,78 @@
 from flask import Flask, jsonify, request
-from flask_migrate import Migrate
-from server.models import db, Restaurant, Pizza, RestaurantPizza
+from models import db, Restaurant, Pizza, RestaurantPizza
 
 app = Flask(__name__)
-app.config['SQLALCHEMY_DATABASE_URI'] = 'sqlite:///db.sqlite3'
+app.config['SQLALCHEMY_DATABASE_URI'] = 'sqlite:///:memory:'
 app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
-
 db.init_app(app)
-migrate = Migrate(app, db)
 
-@app.errorhandler(404)
-def not_found(e):
-    return jsonify({"error": "Restaurant not found"}), 404
+with app.app_context():
+    db.create_all()
+
 
 @app.route('/restaurants', methods=['GET'])
 def get_restaurants():
     restaurants = Restaurant.query.all()
-    return jsonify([r.to_dict() for r in restaurants]), 200
+    return jsonify([{
+        'id': r.id,
+        'name': r.name,
+        'address': r.address
+    } for r in restaurants])
+
 
 @app.route('/restaurants/<int:id>', methods=['GET'])
 def get_restaurant(id):
     restaurant = Restaurant.query.get(id)
-    if restaurant:
-        return jsonify(restaurant.to_dict()), 200
-    return jsonify({"error": "Restaurant not found"}), 404
+    if not restaurant:
+        return jsonify({'error': 'Restaurant not found'}), 404
+    return jsonify({
+        'id': restaurant.id,
+        'name': restaurant.name,
+        'address': restaurant.address,
+        'restaurant_pizzas': [
+            {'id': rp.id, 'price': rp.price, 'pizza_id': rp.pizza_id} for rp in restaurant.restaurant_pizzas
+        ]
+    })
+
 
 @app.route('/restaurants/<int:id>', methods=['DELETE'])
 def delete_restaurant(id):
     restaurant = Restaurant.query.get(id)
-    if restaurant:
-        db.session.delete(restaurant)
-        db.session.commit()
-        return '', 204
-    return jsonify({"error": "Restaurant not found"}), 404
+    if not restaurant:
+        return jsonify({'error': 'Restaurant not found'}), 404
+    db.session.delete(restaurant)
+    db.session.commit()
+    return '', 204
+
 
 @app.route('/pizzas', methods=['GET'])
 def get_pizzas():
     pizzas = Pizza.query.all()
-    return jsonify([p.to_dict() for p in pizzas]), 200
+    return jsonify([{
+        'id': p.id,
+        'name': p.name,
+        'ingredients': p.ingredients
+    } for p in pizzas])
+
 
 @app.route('/restaurant_pizzas', methods=['POST'])
 def create_restaurant_pizza():
-    data = request.get_json()
+    data = request.json
     try:
-        price = data['price']
-        if not (1 <= price <= 30):
-            raise ValueError("Price must be between 1 and 30")
-        restaurant_pizza = RestaurantPizza(
-            price=price,
+        rp = RestaurantPizza(
+            restaurant_id=data['restaurant_id'],
             pizza_id=data['pizza_id'],
-            restaurant_id=data['restaurant_id']
+            price=data['price']
         )
-        db.session.add(restaurant_pizza)
+        db.session.add(rp)
         db.session.commit()
-        return jsonify(restaurant_pizza.to_dict()), 201
-    except Exception:
-        return jsonify({"error": "Invalid input"}), 400
+        return jsonify({
+            'id': rp.id,
+            'price': rp.price,
+            'pizza_id': rp.pizza_id,
+            'restaurant_id': rp.restaurant_id,
+            'pizza': {'id': rp.pizza.id, 'name': rp.pizza.name},
+            'restaurant': {'id': rp.restaurant.id, 'name': rp.restaurant.name}
+        }), 201
+    except (ValueError, KeyError):
+        return jsonify({'errors': ['validation errors']}), 400
